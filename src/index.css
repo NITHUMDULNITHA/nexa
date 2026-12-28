@@ -1,0 +1,241 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian: #04070d;
+  --color-navy-950: #060b16;
+  --color-navy-900: #0a1222;
+  --color-navy-800: #0f1b32;
+  --color-navy-700: #162645;
+  --color-electric-300: #7cc4ff;
+  --color-electric-400: #3ea3ff;
+  --color-electric-500: #1d8eff;
+  --color-electric-600: #0c72e8;
+  --color-electric-700: #0959bd;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #04070d;
+  --bg-navy: #08101f;
+  --glass-surface: rgba(10, 18, 34, 0.72);
+  --glass-surface-strong: rgba(8, 14, 28, 0.86);
+  --glass-surface-hover: rgba(18, 32, 58, 0.8);
+  --glass-border: rgba(148, 179, 224, 0.14);
+  --glass-border-strong: rgba(148, 179, 224, 0.24);
+  --electric: #1d8eff;
+  --electric-soft: rgba(29, 142, 255, 0.16);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: #f1f5f9;
+    font-family: var(--font-sans);
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease,
+      opacity 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+/* Deep obsidian-to-navy atmospheric backdrop with restrained electric blue illumination */
+.nexa-canvas-bg {
+  background-color: #04070d;
+  background-image:
+    radial-gradient(62% 48% at 14% 0%, rgba(20, 96, 200, 0.18) 0%, rgba(4, 7, 13, 0) 68%),
+    radial-gradient(50% 42% at 88% 12%, rgba(15, 58, 130, 0.16) 0%, rgba(4, 7, 13, 0) 70%),
+    linear-gradient(180deg, #050a14 0%, #04070d 55%, #03060b 100%);
+  background-attachment: fixed;
+}
+
+/* Glassmorphism surfaces */
+.glass-panel {
+  background: var(--glass-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 20px 50px rgba(0, 0, 0, 0.42);
+}
+
+.glass-panel-strong {
+  background: var(--glass-surface-strong);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 64px rgba(0, 0, 0, 0.52);
+}
+
+.glass-chip {
+  background: rgba(15, 27, 50, 0.65);
+  border: 1px solid rgba(148, 179, 224, 0.15);
+  backdrop-filter: blur(10px);
+}
+
+.glass-input {
+  background: rgba(6, 12, 24, 0.72);
+  border: 1px solid rgba(148, 179, 224, 0.18);
+  color: #f8fafc;
+}
+
+.glass-input::placeholder {
+  color: #64748b;
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: rgba(62, 163, 255, 0.68);
+  box-shadow: 0 0 0 3px rgba(29, 142, 255, 0.16);
+}
+
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* Subtle custom scrollbars for dark channel lists and tables */
+.nexa-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nexa-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nexa-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 130, 175, 0.28);
+  border-radius: 999px;
+}
+
+.nexa-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(62, 163, 255, 0.5);
+}
+
+.nexa-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 130, 175, 0.28) transparent;
+}
+
+/* Custom range slider for player volume */
+input[type="range"].nexa-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+
+input[type="range"].nexa-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #3ea3ff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px rgba(29, 142, 255, 0.7);
+  cursor: pointer;
+}
+
+input[type="range"].nexa-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #3ea3ff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px rgba(29, 142, 255, 0.7);
+  cursor: pointer;
+}
+
+/* Animations */
+@keyframes nexaPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes nexaFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nexaScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-live-dot {
+  animation: nexaPulse 1.8s ease-in-out infinite;
+}
+
+.animate-fade-up {
+  animation: nexaFadeUp 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-scale-in {
+  animation: nexaScaleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle horizontal shimmer when buffering */
+@keyframes nexaShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-shimmer {
+  animation: nexaShimmer 1.6s ease-in-out infinite;
+}
