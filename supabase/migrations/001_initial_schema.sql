@@ -42,13 +42,17 @@ $$;
 revoke all on function public.is_admin() from public;
 grant execute on function public.is_admin() to anon, authenticated;
 
--- Users can read only their own role; admins can inspect all roles
+-- Explicit least-privilege schema & table grants (RLS policies enforce access)
+grant usage on schema public to anon, authenticated;
+grant select on public.user_roles to authenticated;
+
+-- Users can read only their own role row (non-recursive, zero privilege leakage)
 drop policy if exists "Users can read own role" on public.user_roles;
 create policy "Users can read own role"
   on public.user_roles
   for select
   to authenticated
-  using (user_id = auth.uid() or public.is_admin());
+  using (user_id = auth.uid());
 
 -- Prevent client-side privilege escalation (assign admins via SQL / service role only)
 drop policy if exists "No client role writes" on public.user_roles;
@@ -166,6 +170,9 @@ create index if not exists idx_channels_category on public.channels (category);
 create index if not exists idx_channels_country on public.channels (country);
 
 alter table public.channels enable row level security;
+
+grant select on public.categories, public.countries, public.channels to anon, authenticated;
+grant insert, update, delete on public.categories, public.countries, public.channels to authenticated;
 
 -- Public users can ONLY read active channels; admins can read all channels
 drop policy if exists "Public can read active channels" on public.channels;

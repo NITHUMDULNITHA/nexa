@@ -108,14 +108,20 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY
 
 ### 4. Create Your First Admin Account
 
-1. Go to **Supabase Dashboard → Authentication → Users → Add User** and create a user with your email & strong password.
-2. In **SQL Editor**, grant that user the `admin` role:
+1. Go to **Supabase Dashboard → Authentication → Users → Add User** and create a user with your email & strong password (enable **Auto Confirm User**).
+2. If you already created the schema earlier, run [`supabase/migrations/002_fix_admin_rbac.sql`](supabase/migrations/002_fix_admin_rbac.sql) first (safe & idempotent; keeps RLS strictly enabled and reloads PostgREST schema cache).
+3. In **SQL Editor**, run [`supabase/assign_admin.sql`](supabase/assign_admin.sql) after replacing `'your-admin-email@example.com'` with your real Supabase Auth user email:
 
 ```sql
 insert into public.user_roles (user_id, role)
-select id, 'admin' from auth.users where email = 'admin@yourdomain.com'
-on conflict (user_id) do update set role = 'admin';
+select id, 'admin' from auth.users where lower(email) = lower('your-admin-email@example.com')
+on conflict (user_id) do update set role = excluded.role;
 ```
+
+#### Troubleshooting: "Access denied. This account does not have administrator privileges."
+- **Most common cause**: Your user exists in `auth.users`, but has **no row** (or `role = 'viewer'`) in `public.user_roles`. Run Step 2 and Step 3 in `supabase/assign_admin.sql` to verify and assign `role = 'admin'`.
+- **Missing schema/RPC or stale cache**: Run `supabase/migrations/002_fix_admin_rbac.sql` to ensure `public.user_roles`, `public.is_admin()`, non-recursive RLS policies, grants, and `notify pgrst, 'reload schema'` are all in place.
+- **Verify RLS stays enabled**: Step 4 of `supabase/assign_admin.sql` confirms `rowsecurity = true` on `user_roles`, `channels`, `categories`, and `countries`. Never disable RLS to fix login issues.
 
 ### 5. Run the Development Server
 
