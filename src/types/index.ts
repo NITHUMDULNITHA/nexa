@@ -55,3 +55,16 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info'
   message: string
 }
+
+export type StreamTestStatus = 'online' | 'offline' | 'invalid'
+
+export interface StreamTestResult {
+  status: StreamTestStatus
+  label: 'Online' | 'Offline' | 'Invalid URL'
+  detail: string
+  httpStatus?: number
+  latencyMs?: number
+  variantCount?: number
+  isLivePlaylist?: boolean
+  testedAt: string
+}

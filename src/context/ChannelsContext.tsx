@@ -77,10 +77,10 @@ export function ChannelsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to load channels from Supabase.'
       setError(message)
-      setUsingFallbackCatalog(true)
-      setChannels(DEFAULT_CHANNELS)
-      setCategories(DEFAULT_CATEGORIES)
-      setCountries(DEFAULT_COUNTRIES)
+      setUsingFallbackCatalog(false)
+      setChannels([])
+      setCategories([])
+      setCountries([])
     } finally {
       setLoading(false)
     }

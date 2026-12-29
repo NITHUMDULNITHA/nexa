@@ -28,13 +28,25 @@ interface QualityOption {
   label: string
 }
 
+type FullscreenElement = HTMLDivElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void
+}
+
+type WebkitVideoElement = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void
+  webkitExitFullscreen?: () => void
+}
+
 export function LivePlayer({ channel }: LivePlayerProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null)
-  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const containerRef = useRef<FullscreenElement | null>(null)
+  const videoRef = useRef<WebkitVideoElement | null>(null)
   const hlsRef = useRef<Hls | null>(null)
+  const hideTimerRef = useRef<number | null>(null)
+  const retryTimerRef = useRef<number | null>(null)
 
   const [status, setStatus] = useState<PlayerStatus>('idle')
   const [statusDetail, setStatusDetail] = useState<string>('')
+  const [isBuffering, setIsBuffering] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
@@ -45,7 +57,10 @@ export function LivePlayer({ channel }: LivePlayerProps) {
   const [selectedLevel, setSelectedLevel] = useState<number>(-1)
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false)
 
-  const hideTimerRef = useRef<number | null>(null)
+  // Key stream loading strictly on id + trimmed stream_url so unrelated Realtime refreshes
+  // never tear down and reload an active HLS playback session.
+  const channelId = channel?.id ?? null
+  const streamUrl = (channel?.stream_url ?? '').trim()
 
   const destroyHls = useCallback(() => {
     if (hlsRef.current) {
@@ -62,19 +77,18 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       window.clearTimeout(hideTimerRef.current)
     }
     setControlsVisible(true)
-    if (status === 'playing') {
+    if (status === 'playing' && !isBuffering) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false)
         setQualityMenuOpen(false)
       }, 3200)
     }
-  }, [status])
+  }, [status, isBuffering])
 
   useEffect(() => {
     return () => {
-      if (hideTimerRef.current) {
-        window.clearTimeout(hideTimerRef.current)
-      }
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current)
     }
   }, [])
 
@@ -86,28 +100,33 @@ export function LivePlayer({ channel }: LivePlayerProps) {
     video.muted = isMuted
   }, [volume, isMuted])
 
-  // Track fullscreen changes across browsers
+  // Track fullscreen changes across desktop and mobile browsers (incl. Android Chrome)
   useEffect(() => {
     const handleFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement))
     }
     document.addEventListener('fullscreenchange', handleFsChange)
-    return () => document.removeEventListener('fullscreenchange', handleFsChange)
+    document.addEventListener('webkitfullscreenchange', handleFsChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange)
+      document.removeEventListener('webkitfullscreenchange', handleFsChange)
+    }
   }, [])
 
-  // Load stream whenever channel or retryCount changes
+  // Load stream whenever channel identity, stream URL, or retryCount changes
   useEffect(() => {
     const video = videoRef.current
     destroyHls()
+    setIsBuffering(false)
 
-    if (!channel) {
+    if (!channelId) {
       setStatus('idle')
       setStatusDetail('')
       setIsPlaying(false)
       return
     }
 
-    if (isPlaceholderStreamUrl(channel.stream_url)) {
+    if (isPlaceholderStreamUrl(streamUrl)) {
       if (video) {
         video.removeAttribute('src')
         video.load()
@@ -120,11 +139,24 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       return
     }
 
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'https:' &&
+      streamUrl.toLowerCase().startsWith('http://')
+    ) {
+      setStatus('error')
+      setIsPlaying(false)
+      setStatusDetail(
+        'Mixed content blocked: this stream uses insecure http:// on an HTTPS site. Update it to an https:// .m3u8 URL.'
+      )
+      return
+    }
+
     if (!video) return
 
     let cancelled = false
-    let fatalRecoveryAttempts = 0
-    const streamUrl = channel.stream_url.trim()
+    let networkRecoveryAttempts = 0
+    let mediaRecoveryAttempts = 0
 
     setStatus('loading')
     setStatusDetail('Connecting to live broadcast stream...')
@@ -138,29 +170,40 @@ export function LivePlayer({ channel }: LivePlayerProps) {
             if (!cancelled) {
               setIsPlaying(true)
               setStatus('playing')
+              setIsBuffering(false)
               setStatusDetail('')
             }
           })
-          .catch(() => {
-            // Autoplay with audio may be blocked by browser policy; keep ready for click-to-play
-            if (!cancelled) {
-              setIsPlaying(false)
-              setStatus('paused')
-              setStatusDetail('Press play to start the live stream.')
-            }
+          .catch((err: unknown) => {
+            if (cancelled) return
+            const isAutoplayBlocked =
+              err instanceof DOMException && err.name === 'NotAllowedError'
+            setIsPlaying(false)
+            setStatus('paused')
+            setIsBuffering(false)
+            setStatusDetail(
+              isAutoplayBlocked
+                ? 'Tap play to start the live stream.'
+                : 'Press play to start the live stream.'
+            )
           })
       }
     }
 
-    // Prefer HLS.js when supported
+    // Prefer HLS.js when MediaSource is supported (desktop Chrome, Firefox, Edge, Android Chrome)
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 60,
+        // Keep standard HLS buffering mode so non-LL-HLS feeds play smoothly on Android Chrome
+        lowLatencyMode: false,
+        backBufferLength: 30,
         maxBufferLength: 30,
+        maxMaxBufferLength: 60,
         manifestLoadingTimeOut: 12000,
         manifestLoadingMaxRetry: 2,
+        levelLoadingMaxRetry: 3,
+        fragLoadingMaxRetry: 3,
+        startFragPrefetch: true,
       })
 
       hlsRef.current = hls
@@ -183,43 +226,62 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (cancelled || !data.fatal) return
 
+        const httpCode = data.response?.code
+        const detailSuffix = httpCode
+          ? ` (HTTP ${httpCode})`
+          : data.details
+            ? ` (${data.details})`
+            : ''
+
         switch (data.type) {
           case Hls.ErrorTypes.NETWORK_ERROR:
-            if (fatalRecoveryAttempts < 1) {
-              fatalRecoveryAttempts += 1
-              setStatusDetail('Reconnecting to live signal...')
+            if (networkRecoveryAttempts < 2) {
+              networkRecoveryAttempts += 1
+              setIsBuffering(true)
+              setStatusDetail(`Reconnecting to live signal (${networkRecoveryAttempts}/2)...`)
               hls.startLoad()
             } else {
               destroyHls()
               setIsPlaying(false)
+              setIsBuffering(false)
               setStatus('error')
               setStatusDetail(
-                'Unable to reach the broadcast server. The stream may be offline, geo-restricted, or blocked by CORS.'
+                `Unable to reach the broadcast server${detailSuffix}. The stream may be offline, geo-restricted, or blocked by CORS.`
               )
             }
             break
           case Hls.ErrorTypes.MEDIA_ERROR:
-            if (fatalRecoveryAttempts < 1) {
-              fatalRecoveryAttempts += 1
-              setStatusDetail('Recovering stream playback...')
+            if (mediaRecoveryAttempts < 2) {
+              mediaRecoveryAttempts += 1
+              setIsBuffering(true)
+              setStatusDetail(`Recovering stream playback (${mediaRecoveryAttempts}/2)...`)
+              if (mediaRecoveryAttempts === 2) {
+                hls.swapAudioCodec()
+              }
               hls.recoverMediaError()
             } else {
               destroyHls()
               setIsPlaying(false)
+              setIsBuffering(false)
               setStatus('error')
-              setStatusDetail('Media decoding failed for this stream format. Please try again.')
+              setStatusDetail(
+                `Media decoding failed for this stream format${detailSuffix}. Please try again.`
+              )
             }
             break
           default:
             destroyHls()
             setIsPlaying(false)
+            setIsBuffering(false)
             setStatus('error')
-            setStatusDetail('Stream is currently unavailable. Please retry in a moment.')
+            setStatusDetail(
+              `Stream is currently unavailable${detailSuffix}. Please retry in a moment.`
+            )
             break
         }
       })
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Native HLS playback (Safari / iOS)
+      // Native HLS playback (Safari / iOS / older WebKit browsers)
       video.src = streamUrl
       const handleLoaded = () => {
         if (!cancelled) attemptPlay()
@@ -227,8 +289,11 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       const handleNativeError = () => {
         if (!cancelled) {
           setIsPlaying(false)
+          setIsBuffering(false)
           setStatus('error')
-          setStatusDetail('Native HLS stream could not be loaded. Please verify the stream URL and retry.')
+          setStatusDetail(
+            'Native HLS stream could not be loaded. Please verify the stream URL and retry.'
+          )
         }
       }
       video.addEventListener('loadedmetadata', handleLoaded, { once: true })
@@ -250,13 +315,32 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       cancelled = true
       destroyHls()
     }
-  }, [channel, retryCount, destroyHls])
+  }, [channelId, streamUrl, retryCount, destroyHls])
+
+  const handleRetry = useCallback(() => {
+    if (!channel) return
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current)
+    }
+    if (isPlaceholderStreamUrl(streamUrl)) {
+      setStatus('loading')
+      setStatusDetail('Checking for an authorized broadcast feed...')
+      retryTimerRef.current = window.setTimeout(() => {
+        setStatus('unavailable')
+        setStatusDetail(
+          'No authorized .m3u8 stream URL is configured yet. An administrator can add one in the Admin Console.'
+        )
+      }, 650)
+      return
+    }
+    setRetryCount((c) => c + 1)
+  }, [channel, streamUrl])
 
   const handleTogglePlay = useCallback(() => {
     const video = videoRef.current
     if (!channel) return
     if (status === 'unavailable' || status === 'error') {
-      setRetryCount((c) => c + 1)
+      handleRetry()
       return
     }
     if (!video) return
@@ -267,18 +351,28 @@ export function LivePlayer({ channel }: LivePlayerProps) {
         .then(() => {
           setIsPlaying(true)
           setStatus('playing')
+          setIsBuffering(false)
           setStatusDetail('')
         })
-        .catch(() => {
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            setIsPlaying(false)
+            setStatus('paused')
+            setStatusDetail('Tap play again or enable audio playback to start the stream.')
+            return
+          }
+          const detail = err instanceof Error && err.message ? ` (${err.message})` : ''
           setStatus('error')
-          setStatusDetail('Playback could not start. Click retry to reconnect.')
+          setIsBuffering(false)
+          setStatusDetail(`Playback could not start${detail}. Click retry to reconnect.`)
         })
     } else {
       video.pause()
       setIsPlaying(false)
+      setIsBuffering(false)
       setStatus('paused')
     }
-  }, [channel, status])
+  }, [channel, status, handleRetry])
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -301,33 +395,24 @@ export function LivePlayer({ channel }: LivePlayerProps) {
 
   const handleToggleFullscreen = useCallback(async () => {
     const container = containerRef.current
+    const video = videoRef.current
     if (!container) return
     try {
       if (!document.fullscreenElement) {
-        await container.requestFullscreen()
-      } else {
+        if (container.requestFullscreen) {
+          await container.requestFullscreen()
+        } else if (container.webkitRequestFullscreen) {
+          await container.webkitRequestFullscreen()
+        } else if (video?.webkitEnterFullscreen) {
+          video.webkitEnterFullscreen()
+        }
+      } else if (document.exitFullscreen) {
         await document.exitFullscreen()
       }
     } catch {
-      // Ignore fullscreen permission errors gracefully
+      // Ignore fullscreen permission errors gracefully on restricted browsers
     }
   }, [])
-
-  const handleRetry = useCallback(() => {
-    if (!channel) return
-    if (isPlaceholderStreamUrl(channel.stream_url)) {
-      setStatus('loading')
-      setStatusDetail('Checking for an authorized broadcast feed...')
-      window.setTimeout(() => {
-        setStatus('unavailable')
-        setStatusDetail(
-          'No authorized .m3u8 stream URL is configured yet. An administrator can add one in the Admin Console.'
-        )
-      }, 650)
-      return
-    }
-    setRetryCount((c) => c + 1)
-  }, [channel])
 
   const handleSelectQuality = (levelIndex: number) => {
     setSelectedLevel(levelIndex)
@@ -352,7 +437,9 @@ export function LivePlayer({ channel }: LivePlayerProps) {
     status === 'playing' ? 'live' : status === 'error' ? 'offline' : 'standby'
   const indicatorLabel =
     status === 'playing'
-      ? 'LIVE'
+      ? isBuffering
+        ? 'BUFFERING'
+        : 'LIVE'
       : status === 'loading'
         ? 'CONNECTING'
         : status === 'error'
@@ -365,8 +452,9 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onMouseMove={scheduleHideControls}
+      onTouchStart={scheduleHideControls}
       onMouseLeave={() => {
-        if (status === 'playing') {
+        if (status === 'playing' && !isBuffering) {
           setControlsVisible(false)
           setQualityMenuOpen(false)
         }
@@ -374,23 +462,30 @@ export function LivePlayer({ channel }: LivePlayerProps) {
       className="group relative aspect-video w-full overflow-hidden rounded-2xl bg-[#03060c] ring-1 ring-white/[0.1] shadow-[0_32px_90px_rgba(0,0,0,0.68)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3ea3ff]"
       aria-label={channel ? `${channel.name} live video player` : 'NEXA TV video player'}
     >
-      {/* Video Element */}
+      {/* Video Element — inline playback enabled for Android Chrome & iOS */}
       <video
         ref={videoRef}
         playsInline
         preload="auto"
+        controlsList="nodownload"
         onClick={handleTogglePlay}
         onWaiting={() => {
-          if (status === 'playing') setStatus('loading')
+          // Keep current video frame visible during brief mid-stream rebuffering
+          if (status === 'playing') setIsBuffering(true)
+        }}
+        onCanPlay={() => {
+          setIsBuffering(false)
         }}
         onPlaying={() => {
           setIsPlaying(true)
+          setIsBuffering(false)
           setStatus('playing')
           setStatusDetail('')
         }}
         onPause={() => {
           if (status === 'playing') {
             setIsPlaying(false)
+            setIsBuffering(false)
             setStatus('paused')
           }
         }}
@@ -399,17 +494,25 @@ export function LivePlayer({ channel }: LivePlayerProps) {
         }`}
       />
 
-      {/* Cinematic Standby Backdrop (shown when idle, unavailable, error, or initial loading) */}
+      {/* Cinematic Standby Backdrop (shown only when idle, unavailable, error, or initial loading) */}
       {(status === 'idle' || status === 'unavailable' || status === 'error' || status === 'loading') && (
         <div className="pointer-events-none absolute inset-0">
           <img
             src="/images/standby-backdrop.jpg"
             alt=""
-            className={`h-full w-full object-cover transition-opacity duration-500 ${
-              status === 'loading' && isPlaying ? 'opacity-30' : 'opacity-85'
-            }`}
+            className="h-full w-full object-cover opacity-85 transition-opacity duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#03060d] via-[#040a16]/55 to-[#040812]/65" />
+        </div>
+      )}
+
+      {/* Subtle mid-stream rebuffering overlay (preserves active video frame) */}
+      {status === 'playing' && isBuffering && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/30">
+          <div className="flex items-center gap-2.5 rounded-full bg-[#091325]/85 px-4 py-2 text-xs font-medium text-sky-100 ring-1 ring-[#3ea3ff]/35 backdrop-blur-md">
+            <Loader2 className="h-4 w-4 animate-spin text-[#58b8ff]" />
+            <span>{statusDetail || 'Buffering...'}</span>
+          </div>
         </div>
       )}
 
@@ -524,24 +627,29 @@ export function LivePlayer({ channel }: LivePlayerProps) {
         </div>
       )}
 
-      {/* Subtle paused overlay button */}
+      {/* Tap-to-play overlay (crucial for Android Chrome autoplay policy) */}
       {status === 'paused' && (
         <button
           type="button"
           onClick={handleTogglePlay}
-          aria-label="Resume live stream"
-          className="absolute inset-0 z-10 flex items-center justify-center bg-black/25 transition-colors hover:bg-black/35"
+          aria-label="Play live stream"
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/28 transition-colors hover:bg-black/38"
         >
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1d8eff] text-white shadow-[0_12px_36px_rgba(29,142,255,0.55)] ring-4 ring-white/15 transition-transform hover:scale-105">
             <Play className="ml-0.5 h-7 w-7 fill-current" />
           </span>
+          {statusDetail && (
+            <span className="rounded-full bg-[#060c18]/80 px-3.5 py-1 text-xs font-medium text-slate-200 ring-1 ring-white/10 backdrop-blur-md">
+              {statusDetail}
+            </span>
+          )}
         </button>
       )}
 
       {/* Bottom Controls Bar */}
       <div
         className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-[#02050b]/95 via-[#02050b]/70 to-transparent px-3.5 pt-10 pb-3 transition-opacity duration-300 sm:px-5 sm:pb-4 ${
-          controlsVisible || status !== 'playing' ? 'opacity-100' : 'opacity-0'
+          controlsVisible || status !== 'playing' || isBuffering ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div className="flex items-center justify-between gap-3">
@@ -553,7 +661,7 @@ export function LivePlayer({ channel }: LivePlayerProps) {
               onClick={handleTogglePlay}
               disabled={!channel}
               aria-label={isPlaying ? 'Pause stream' : 'Play stream'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md ring-1 ring-white/15 hover:bg-[#1d8eff] hover:ring-[#3ea3ff]/60 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md ring-1 ring-white/15 hover:bg-[#1d8eff] hover:ring-[#3ea3ff]/60 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9"
             >
               {isPlaying ? (
                 <Pause className="h-4 w-4 fill-current" />
@@ -569,9 +677,11 @@ export function LivePlayer({ channel }: LivePlayerProps) {
               disabled={!channel}
               aria-label="Reload stream"
               title="Reload live stream"
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-slate-200 ring-1 ring-white/10 hover:bg-white/15 hover:text-white disabled:opacity-40"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] text-slate-200 ring-1 ring-white/10 hover:bg-white/15 hover:text-white disabled:opacity-40 sm:h-9 sm:w-9"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${status === 'loading' ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${status === 'loading' || isBuffering ? 'animate-spin' : ''}`}
+              />
             </button>
 
             {/* Volume Control */}
@@ -581,7 +691,7 @@ export function LivePlayer({ channel }: LivePlayerProps) {
                 id="player-mute-btn"
                 onClick={handleToggleMute}
                 aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-slate-200 hover:bg-white/10 hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-slate-200 hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
               >
                 {isMuted || volume === 0 ? (
                   <VolumeX className="h-4 w-4 text-slate-400" />
@@ -617,7 +727,7 @@ export function LivePlayer({ channel }: LivePlayerProps) {
                 <button
                   type="button"
                   onClick={() => setQualityMenuOpen((prev) => !prev)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-xs font-medium text-slate-200 ring-1 ring-white/10 hover:bg-white/15"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-xs font-medium text-slate-200 ring-1 ring-white/10 hover:bg-white/15 sm:h-9"
                   aria-label="Select stream quality"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -628,7 +738,7 @@ export function LivePlayer({ channel }: LivePlayerProps) {
                   </span>
                 </button>
                 {qualityMenuOpen && (
-                  <div className="glass-panel-strong absolute right-0 bottom-11 w-32 rounded-xl p-1.5">
+                  <div className="glass-panel-strong absolute right-0 bottom-12 w-32 rounded-xl p-1.5 sm:bottom-11">
                     <button
                       type="button"
                       onClick={() => handleSelectQuality(-1)}
@@ -664,7 +774,7 @@ export function LivePlayer({ channel }: LivePlayerProps) {
               id="player-fullscreen-btn"
               onClick={() => void handleToggleFullscreen()}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-slate-200 ring-1 ring-white/10 hover:bg-white/15 hover:text-white"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] text-slate-200 ring-1 ring-white/10 hover:bg-white/15 hover:text-white sm:h-9 sm:w-9"
             >
               {isFullscreen ? (
                 <Minimize2 className="h-4 w-4" />

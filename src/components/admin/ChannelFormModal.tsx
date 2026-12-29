@@ -1,7 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Upload, X, Link2, CheckCircle2 } from 'lucide-react'
-import type { CategoryItem, Channel, ChannelFormValues, CountryItem } from '../../types'
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Link2,
+  Loader2,
+  Upload,
+  WifiOff,
+  X,
+} from 'lucide-react'
+import type {
+  CategoryItem,
+  Channel,
+  ChannelFormValues,
+  CountryItem,
+  StreamTestResult,
+} from '../../types'
 import { validateChannelForm, validateLogoFile } from '../../lib/validation'
+import { testHlsStreamUrl } from '../../lib/streamTester'
 import { uploadChannelLogo } from '../../services/channelService'
 import { ChannelAvatar } from '../common/ChannelAvatar'
 
@@ -25,6 +41,7 @@ export function ChannelFormModal({
   onClose,
 }: ChannelFormModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const testAbortRef = useRef<AbortController | null>(null)
 
   const [values, setValues] = useState<ChannelFormValues>({
     name: '',
@@ -40,9 +57,14 @@ export function ChannelFormModal({
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [testingStream, setTestingStream] = useState(false)
+  const [streamTestResult, setStreamTestResult] = useState<StreamTestResult | null>(null)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      testAbortRef.current?.abort()
+      return
+    }
     if (mode === 'edit' && initialChannel) {
       setValues({
         name: initialChannel.name,
@@ -67,7 +89,15 @@ export function ChannelFormModal({
     setErrors({})
     setUploadError(null)
     setSubmitError(null)
+    setStreamTestResult(null)
+    setTestingStream(false)
   }, [open, mode, initialChannel, categories, countries])
+
+  useEffect(() => {
+    return () => {
+      testAbortRef.current?.abort()
+    }
+  }, [])
 
   if (!open) return null
 
@@ -75,6 +105,30 @@ export function ChannelFormModal({
     setValues((prev) => ({ ...prev, [key]: val }))
     if (errors[key]) {
       setErrors((prev) => ({ ...prev, [key]: undefined }))
+    }
+    if (key === 'stream_url') {
+      testAbortRef.current?.abort()
+      setTestingStream(false)
+      setStreamTestResult(null)
+    }
+  }
+
+  const handleTestStream = async () => {
+    testAbortRef.current?.abort()
+    const controller = new AbortController()
+    testAbortRef.current = controller
+
+    setTestingStream(true)
+    setStreamTestResult(null)
+    try {
+      const result = await testHlsStreamUrl(values.stream_url, controller.signal)
+      if (!controller.signal.aborted) {
+        setStreamTestResult(result)
+      }
+    } finally {
+      if (testAbortRef.current === controller) {
+        setTestingStream(false)
+      }
     }
   }
 
@@ -258,7 +312,7 @@ export function ChannelFormModal({
               {errors.country && <p className="mt-1 text-xs text-rose-300">{errors.country}</p>}
             </div>
 
-            {/* Stream URL */}
+            {/* Stream URL + Admin Stream Tester */}
             <div className="sm:col-span-2">
               <label
                 htmlFor="ch-stream-url"
@@ -266,20 +320,84 @@ export function ChannelFormModal({
               >
                 HLS Stream URL (.m3u8) *
               </label>
-              <input
-                id="ch-stream-url"
-                type="url"
-                value={values.stream_url}
-                onChange={(e) => updateField('stream_url', e.target.value)}
-                placeholder="https://authorized-cdn.example/live/channel.m3u8"
-                className="glass-input h-10 w-full rounded-xl px-3.5 font-mono text-xs"
-                required
-              />
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="ch-stream-url"
+                  type="url"
+                  value={values.stream_url}
+                  onChange={(e) => updateField('stream_url', e.target.value)}
+                  placeholder="https://authorized-cdn.example/live/channel.m3u8"
+                  className="glass-input h-10 flex-1 rounded-xl px-3.5 font-mono text-xs"
+                  required
+                />
+                <button
+                  type="button"
+                  id="test-stream-btn"
+                  onClick={() => void handleTestStream()}
+                  disabled={testingStream || submitting}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1d8eff]/18 px-4 text-xs font-semibold text-[#7cc4ff] ring-1 ring-[#3ea3ff]/35 hover:bg-[#1d8eff]/28 disabled:opacity-50"
+                >
+                  {testingStream ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Activity className="h-3.5 w-3.5" />
+                  )}
+                  <span>{testingStream ? 'Testing...' : 'Test Stream'}</span>
+                </button>
+              </div>
               <p className="mt-1 text-[11px] text-slate-400">
                 Only use authorized streaming URLs. Use a `.invalid` placeholder if not ready yet.
               </p>
               {errors.stream_url && (
                 <p className="mt-1 text-xs text-rose-300">{errors.stream_url}</p>
+              )}
+
+              {streamTestResult && (
+                <div
+                  id="stream-test-result"
+                  role="status"
+                  className={`mt-2.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    streamTestResult.status === 'online'
+                      ? 'border-emerald-400/35 bg-emerald-950/35 text-emerald-100'
+                      : streamTestResult.status === 'offline'
+                        ? 'border-rose-400/35 bg-rose-950/35 text-rose-100'
+                        : 'border-amber-400/35 bg-amber-950/35 text-amber-100'
+                  }`}
+                >
+                  {streamTestResult.status === 'online' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                  ) : streamTestResult.status === 'offline' ? (
+                    <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ring-1 ${
+                          streamTestResult.status === 'online'
+                            ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40'
+                            : streamTestResult.status === 'offline'
+                              ? 'bg-rose-500/20 text-rose-200 ring-rose-400/40'
+                              : 'bg-amber-500/20 text-amber-200 ring-amber-400/40'
+                        }`}
+                      >
+                        {streamTestResult.label}
+                      </span>
+                      {streamTestResult.httpStatus !== undefined && (
+                        <span className="font-mono text-[10px] opacity-80">
+                          HTTP {streamTestResult.httpStatus}
+                        </span>
+                      )}
+                      {streamTestResult.latencyMs !== undefined && (
+                        <span className="font-mono text-[10px] opacity-80">
+                          {streamTestResult.latencyMs} ms
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 leading-relaxed opacity-90">{streamTestResult.detail}</p>
+                  </div>
+                </div>
               )}
             </div>
 

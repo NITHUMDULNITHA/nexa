@@ -2,21 +2,24 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Activity,
+  AlertCircle,
   ArrowUpRight,
   FolderKanban,
   Globe2,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   Pencil,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   Trash2,
   Tv2,
   X,
 } from 'lucide-react'
-import type { Channel, ChannelFormValues } from '../types'
+import type { Channel, ChannelFormValues, StreamTestResult } from '../types'
 import { useAuth } from '../context/AuthContext'
 import { useChannels } from '../context/ChannelsContext'
 import { useToast } from '../context/ToastContext'
@@ -33,6 +36,7 @@ import {
   updateCountry,
 } from '../services/channelService'
 import { formatStreamHost, isPlaceholderStreamUrl } from '../lib/streamUtils'
+import { testHlsStreamUrl } from '../lib/streamTester'
 import { NexaLogo } from '../components/common/NexaLogo'
 import { ChannelAvatar } from '../components/common/ChannelAvatar'
 import { ChannelFormModal } from '../components/admin/ChannelFormModal'
@@ -50,7 +54,7 @@ const NAV_TABS: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] 
 
 export function AdminDashboardPage() {
   const { user, signOut } = useAuth()
-  const { channels, categories, countries, refreshAll } = useChannels()
+  const { channels, categories, countries, loading, error, refreshAll } = useChannels()
   const { notify } = useToast()
   const navigate = useNavigate()
 
@@ -67,6 +71,22 @@ export function AdminDashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState<Channel | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [testingChannelId, setTestingChannelId] = useState<string | null>(null)
+  const [streamTestMap, setStreamTestMap] = useState<Record<string, StreamTestResult>>({})
+
+  const handleTestRowStream = async (channel: Channel) => {
+    setTestingChannelId(channel.id)
+    try {
+      const result = await testHlsStreamUrl(channel.stream_url)
+      setStreamTestMap((prev) => ({ ...prev, [channel.id]: result }))
+      notify(
+        `${channel.name}: ${result.label}${result.httpStatus ? ` (HTTP ${result.httpStatus})` : ''}`,
+        result.status === 'online' ? 'success' : result.status === 'offline' ? 'error' : 'info'
+      )
+    } finally {
+      setTestingChannelId((current) => (current === channel.id ? null : current))
+    }
+  }
 
   const stats = useMemo(() => {
     const total = channels.length
@@ -113,6 +133,11 @@ export function AdminDashboardPage() {
       notify(`Added channel "${values.name}".`, 'success')
     } else if (editingChannel) {
       await updateChannel(editingChannel.id, values)
+      setStreamTestMap((prev) => {
+        const next = { ...prev }
+        delete next[editingChannel.id]
+        return next
+      })
       notify(`Updated channel "${values.name}".`, 'success')
     }
     await refreshAll()
@@ -263,20 +288,44 @@ export function AdminDashboardPage() {
                     <td className="px-4 py-3 text-slate-300">{channel.category}</td>
                     <td className="px-4 py-3 text-slate-300">{channel.country}</td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
-                          isPlaceholder
-                            ? 'bg-slate-800/70 text-slate-300 ring-slate-600/40'
-                            : 'bg-[#1d8eff]/15 text-[#7cc4ff] ring-[#3ea3ff]/30'
-                        }`}
-                      >
+                      {streamTestMap[channel.id] ? (
                         <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            isPlaceholder ? 'bg-slate-400' : 'bg-[#3ea3ff]'
+                          title={streamTestMap[channel.id].detail}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${
+                            streamTestMap[channel.id].status === 'online'
+                              ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/35'
+                              : streamTestMap[channel.id].status === 'offline'
+                                ? 'bg-rose-500/15 text-rose-200 ring-rose-400/35'
+                                : 'bg-amber-500/15 text-amber-200 ring-amber-400/35'
                           }`}
-                        />
-                        {formatStreamHost(channel.stream_url)}
-                      </span>
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              streamTestMap[channel.id].status === 'online'
+                                ? 'bg-emerald-400'
+                                : streamTestMap[channel.id].status === 'offline'
+                                  ? 'bg-rose-400'
+                                  : 'bg-amber-400'
+                            }`}
+                          />
+                          {streamTestMap[channel.id].label}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
+                            isPlaceholder
+                              ? 'bg-slate-800/70 text-slate-300 ring-slate-600/40'
+                              : 'bg-[#1d8eff]/15 text-[#7cc4ff] ring-[#3ea3ff]/30'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isPlaceholder ? 'bg-slate-400' : 'bg-[#3ea3ff]'
+                            }`}
+                          />
+                          {formatStreamHost(channel.stream_url)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <button
@@ -299,6 +348,20 @@ export function AdminDashboardPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleTestRowStream(channel)}
+                          disabled={testingChannelId === channel.id}
+                          title={`Test ${channel.name} stream URL`}
+                          className="rounded-lg p-2 text-[#63bcff] hover:bg-[#1d8eff]/15 hover:text-white disabled:opacity-50"
+                          aria-label={`Test stream for ${channel.name}`}
+                        >
+                          {testingChannelId === channel.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Activity className="h-4 w-4" />
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(channel)}
@@ -483,6 +546,32 @@ export function AdminDashboardPage() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 sm:p-6 lg:p-8">
+          {error && (
+            <div
+              role="alert"
+              className="glass-panel flex flex-col gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/35 px-4 py-3.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-5"
+            >
+              <div className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
+                <div>
+                  <p className="font-semibold text-white">Database Connection Error</p>
+                  <p className="mt-0.5 text-xs text-rose-200/90">
+                    Failed to load live data from Supabase: {error}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshAll()}
+                disabled={loading}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-rose-500/20 px-4 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
           {activeTab === 'overview' && (
             <>
               {/* KPI Grid */}

@@ -9,14 +9,21 @@ export function isPlaceholderStreamUrl(rawUrl: string | null | undefined): boole
 
   try {
     const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return true
+    }
     const host = parsed.hostname.toLowerCase()
     if (
+      host === 'placeholder.invalid' ||
       host.endsWith('.invalid') ||
+      host === 'example' ||
+      host.endsWith('.example') ||
       host === 'example.com' ||
       host.endsWith('.example.com') ||
       host === 'example.org' ||
+      host.endsWith('.example.org') ||
       host === 'example.net' ||
-      host.includes('placeholder')
+      host.endsWith('.example.net')
     ) {
       return true
     }

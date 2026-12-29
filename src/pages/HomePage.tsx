@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Heart, Globe2, Share2, Radio, Tv, Sparkles, Database } from 'lucide-react'
+import {
+  AlertCircle,
+  Database,
+  Globe2,
+  Heart,
+  Radio,
+  RefreshCw,
+  Share2,
+  Sparkles,
+  Tv,
+} from 'lucide-react'
 import type { Channel, NavSection } from '../types'
 import { useChannels } from '../context/ChannelsContext'
 import { useToast } from '../context/ToastContext'
@@ -24,10 +34,12 @@ export function HomePage({ section }: HomePageProps) {
     categories,
     countries,
     loading,
+    error,
     usingFallbackCatalog,
     favoriteIds,
     isFavorite,
     toggleFavorite,
+    refreshAll,
   } = useChannels()
   const { notify } = useToast()
 
@@ -193,6 +205,34 @@ export function HomePage({ section }: HomePageProps) {
             </span>
           </div>
         </div>
+
+        {/* Database connection error banner (never falls back silently to placeholder channels) */}
+        {error && (
+          <div
+            role="alert"
+            id="db-connection-error-banner"
+            className="glass-panel mb-5 flex flex-col gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/35 px-4 py-3.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-5"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
+              <div>
+                <p className="font-semibold text-white">Database Connection Error</p>
+                <p className="mt-0.5 text-xs text-rose-200/90">
+                  Failed to load live channels from Supabase: {error}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loading}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-rose-500/20 px-4 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/30 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {/* Main Theater Layout: Player Left + Scrollable Channel List Right */}
         <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start xl:grid-cols-[minmax(0,1fr)_370px]">
