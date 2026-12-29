@@ -27,15 +27,25 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 async function fetchUserRole(userId: string): Promise<AppRole | null> {
   if (!supabase) return null
+
   const { data, error } = await supabase
     .from('user_roles')
     .select('role')
     .eq('user_id', userId)
     .maybeSingle()
 
-  if (error || !data) return null
-  return data.role === 'admin' ? 'admin' : 'viewer'
+  if (!error && data) {
+    return data.role === 'admin' ? 'admin' : 'viewer'
+  }
+
+  const { data: isAdminRpc, error: rpcError } = await supabase.rpc('is_admin')
+  if (!rpcError && isAdminRpc === true) {
+    return 'admin'
+  }
+
+  return null
 }
+
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
